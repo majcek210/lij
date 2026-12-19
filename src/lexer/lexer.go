@@ -173,7 +173,7 @@ func (l *Lexer) lexOne(char byte, position token.Position) token.Token {
 			return l.two('|', token.OR, token.OR, position)
 		}
 		l.advance()
-		return l.two('|', token.OR, token.OR, position)
+		return l.make(token.ILLEGAL, "a single | is not an operator, did you mean ||?", position)
 	case '+':
 		l.advance()
 		return l.make(token.PLUS, "+", position)
@@ -217,6 +217,41 @@ func (l *Lexer) lexOne(char byte, position token.Position) token.Token {
 
 	return l.make(token.ILLEGAL, "unexpected character", position)
 
+}
+
+func (l *Lexer) quoted(quote byte, kind token.Type, p token.Position) token.Token {
+	l.advance() // opening quote
+	var out []byte
+	for {
+		if l.position >= len(l.src) || l.peek(0) == '\n' {
+			return l.make(token.ILLEGAL, "unterminated "+string(kind), p)
+		}
+		c := l.advance()
+		if c == quote {
+			break
+		}
+		if c == '\\' {
+			if l.position >= len(l.src) {
+				return l.make(token.ILLEGAL, "unterminated "+string(kind), p)
+			}
+			switch e := l.advance(); e {
+			case 'n':
+				out = append(out, '\n')
+			case 't':
+				out = append(out, '\t')
+			case '"', '\'', '\\':
+				out = append(out, e)
+			default:
+				return l.make(token.ILLEGAL, "unknown escape \\"+string(e), p)
+			}
+			continue
+		}
+		out = append(out, c)
+	}
+	if kind == token.CHAR && utf8.RuneCount(out) != 1 {
+		return l.make(token.ILLEGAL, "a char must hold exactly one character", p)
+	}
+	return l.make(kind, string(out), p)
 }
 
 func isLetter(c byte) bool {
