@@ -1,0 +1,17 @@
+## LIJ example
+
+pub function add(int a, int b) >> (int result) {
+    out a + b
+}
+
+loc int total -> 0
+
+loop(int i -> 0, i < 5, i -> i+1) {
+    total -> total + add(i, 1)
+} 
+
+if (total > 10) {
+    println("Big: " + str(total))
+} else {
+    println("Small: " + str(total))
+}
