@@ -1,0 +1,466 @@
+package parser
+
+import (
+	"fmt"
+
+	"lij/ast"
+	"lij/lexer"
+	"lij/token"
+)
+
+const (
+	LOWEST = iota
+	OR
+	AND
+	EQUALS
+	COMPARE
+	SUM
+	PRODUCT
+	PREFIX
+	CALL
+)
+
+var precedences = map[token.Type]int{
+	token.OR: OR, token.AND: AND,
+	token.EQ: EQUALS, token.NEQ: EQUALS,
+	token.LT: COMPARE, token.GT: COMPARE, token.LTE: COMPARE, token.GTE: COMPARE,
+	token.PLUS: SUM, token.MINUS: SUM,
+	token.STAR: PRODUCT, token.SLASH: PRODUCT, token.PERCENT: PRODUCT,
+	token.LPAREN: CALL,
+}
+
+type Error struct {
+	File string
+	token.Position
+	Msg string
+}
+
+func (e Error) Error() string { return fmt.Sprintf("%s:%d:%d: %s", e.File, e.Line, e.Column, e.Msg) }
+
+type Parser struct {
+	file      string
+	lex       *lexer.Lexer
+	cur, next token.Token
+	errs      []Error
+	inFunc    bool
+	loopDepth int
+}
+
+func New(file, src string) *Parser {
+	p := &Parser{
+		file: file,
+		lex:  lexer.NewLexer(src),
+	}
+	p.advance()
+	p.advance()
+	return p
+}
+
+func (p *Parser) Errors() []Error { return p.errs }
+
+func (p *Parser) advance() {
+	p.cur = p.next
+	p.next = p.lex.NextToken()
+}
+
+func (p *Parser) fail(pos token.Position, format string, args ...any) {
+	p.errs = append(p.errs, Error{p.file, pos, fmt.Sprintf(format, args...)})
+}
+
+func describe(t token.Token) string {
+	switch t.Type {
+	case token.NEWLINE:
+		return "the end of the line"
+	case token.EOF:
+		return "the end of the file"
+	case token.ILLEGAL:
+		return t.Literal
+	}
+	return fmt.Sprintf("%q", t.Literal)
+}
+
+func (p *Parser) expect(t token.Type, what string) bool {
+	if p.cur.Type == t {
+		p.advance()
+		return true
+	}
+	if p.cur.Type == token.ILLEGAL {
+		p.fail(p.cur.Position, "%s", p.cur.Literal)
+	} else {
+		p.fail(p.cur.Position, "expected %s, found %s", what, describe(p.cur))
+	}
+	return false
+}
+
+func (p *Parser) skipLine() {
+	for p.cur.Type != token.NEWLINE && p.cur.Type != token.EOF {
+		p.advance()
+	}
+}
+
+func (p *Parser) skipNewlines() {
+	for p.cur.Type == token.NEWLINE {
+		p.advance()
+	}
+}
+
+func (p *Parser) ParseProgram() *ast.Program {
+	prog := &ast.Program{}
+	for {
+		p.skipNewlines()
+		if p.cur.Type == token.EOF {
+			return prog
+		}
+		if s := p.statement(true); s != nil {
+			prog.Stmts = append(prog.Stmts, s)
+		}
+	}
+}
+
+func (p *Parser) statement(top bool) ast.Stmt {
+	before := len(p.errs)
+	s := p.statementBody(top)
+
+	if len(p.errs) > before {
+		p.skipLine()
+		return nil
+	}
+	if p.cur.Type != token.NEWLINE && p.cur.Type != token.EOF {
+		p.fail(p.cur.Position, "expected the end of the line, found %s", describe(p.cur))
+		p.skipLine()
+		return nil
+	}
+	return s
+}
+
+func (p *Parser) statementBody(top bool) ast.Stmt {
+	pos := p.cur.Position
+	switch p.cur.Type {
+	case token.BRING:
+		if !top {
+			p.fail(pos, "bring can only be written at the top level of a file")
+			return nil
+		}
+		p.advance()
+		if p.cur.Type != token.STRING {
+			p.fail(p.cur.Position, "expected a path that should be in quotes after bring, found %s", describe(p.cur))
+			return nil
+		}
+		path := p.cur.Literal
+		p.advance()
+		return &ast.Bring{P: ast.P{Pos: pos}, Path: path}
+	case token.PUB, token.LOC:
+		if !top {
+			p.fail(pos, "pub and loc are only supposed to be written at top level. Inside {} just write the type")
+			return nil
+		}
+
+		vis := ast.Loc
+		if p.cur.Type == token.PUB {
+			vis = ast.Pub
+		}
+		p.advance()
+		switch {
+
+		case p.cur.Type == token.FUNCTION:
+			return p.function(vis, pos) // <- make this function
+		case p.isTypeStart():
+			return p.declaration(vis)
+		}
+		p.fail(p.cur.Position, "expected a type or a function after pub/loc, but found %s", describe(p.cur))
+		return nil
+
+	case token.FUNCTION:
+		if !top {
+			p.fail(pos, "functions can only be defined at the top level of a file")
+			return nil
+		}
+		return p.function(ast.Loc, pos)
+	case token.OUT:
+		return p.out()
+	case token.IF:
+		return p.ifStatement()
+	case token.LOOP:
+		return p.loop()
+	case token.BREAK, token.CONTINUE:
+		if p.loopDepth == 0 {
+			p.fail(pos, "%s can be only used inside a loop", p.cur.Literal)
+			return nil
+		}
+		isBreak := p.cur.Type == token.BREAK
+		p.advance()
+		if isBreak {
+			return &ast.Break{P: ast.P{Pos: pos}}
+		}
+		return &ast.Continue{P: ast.P{Pos: pos}}
+	case token.ELSE:
+		p.fail(pos, "else without a matching if (write } else { on one line)")
+		return nil
+	}
+	if p.isTypeStart() {
+		return p.declaration(ast.Loc)
+	}
+	if p.cur.Type == token.IDENT && p.next.Type == token.ARROW {
+		return p.assignment()
+	}
+	e := p.expression(LOWEST)
+	if e == nil {
+		return nil
+	}
+
+	if p.cur.Type == token.ILLEGAL {
+		p.fail(p.cur.Position, "%s", p.cur.Literal)
+		return nil
+	}
+	call, ok := e.(*ast.Call)
+	if !ok {
+		p.fail(pos, "this line does nothing, only a call or an assigment can stand alone.")
+		return nil
+	}
+	return &ast.ExprStmt{P: ast.P{Pos: pos}, Call: call}
+}
+
+func (p *Parser) typeRef() (ast.TypeRef, bool) {
+	var t ast.TypeRef
+
+	if !p.isTypeStart() {
+		p.fail(p.cur.Position, "expected a type (int,string, boolean,float,char), found %s", describe(p.cur))
+		return t, false
+	}
+	t.Base = p.cur.Literal
+	p.advance()
+	if p.cur.Type == token.OR {
+		p.advance()
+		if p.cur.Type != token.NULL {
+			p.fail(p.cur.Position, "only the form \"type || null\" is allowed, found %s after ||", describe(p.cur))
+			return t, false
+		}
+		if t.Base == "null" {
+			p.fail(p.cur.Position, "How should null || null even make sense")
+			return t, false
+		}
+		p.advance()
+		t.Nullable = true
+	}
+	return t, true
+}
+
+func (p *Parser) declaration(vis ast.Vis) ast.Stmt {
+	pos := p.cur.Position
+
+	typ, ok := p.typeRef()
+	if !ok {
+		return nil
+	}
+	name, ok := p.name()
+	if !ok {
+		return nil
+	}
+
+	if p.cur.Type != token.ARROW {
+		p.fail(p.cur.Position, "a declaration needs a value, write: %s  %s -> value", typ, name)
+		return nil
+	}
+
+	p.advance()
+	val := p.expression(LOWEST)
+	if val == nil {
+		return nil
+	}
+	return &ast.Decl{P: ast.P{Pos: pos}, Vis: vis, Type: typ, Name: name, Value: val}
+}
+
+func (p *Parser) assignment() ast.Stmt {
+	pos := p.cur.Position
+	name := p.cur.Literal
+
+	p.advance()
+	p.advance()
+
+	value := p.expression(LOWEST)
+	if value == nil {
+		return nil
+	}
+
+	return &ast.Assign{P: ast.P{Pos: pos}, Name: name, Value: value}
+}
+
+func (p *Parser) function(vis ast.Vis, pos token.Position) ast.Stmt {
+	p.advance()
+
+	name, isOk := p.name()
+
+	if !isOk || p.expect(token.LPAREN, `"(`) {
+		return nil
+	}
+
+	fn := &ast.Func{P: ast.P{Pos: pos}, Vis: vis, Name: name}
+	for p.cur.Type != token.RPAREN {
+		typ, isOk := p.typeRef()
+
+		if !isOk {
+			return nil
+		}
+
+		pname, isOk := p.name()
+		if !isOk {
+			return nil
+		}
+
+		fn.Params = append(fn.Params, ast.Param{Type: typ, Name: pname})
+
+		if p.cur.Type == token.COMMA {
+			p.advance()
+		} else if p.cur.Type != token.RPAREN {
+			p.fail(p.cur.Position, `expected "," or ")", found %s`, describe(p.cur))
+			return nil
+		}
+	}
+	p.advance()
+	if p.cur.Type == token.RETURNS {
+		p.advance()
+		if !p.expect(token.LPAREN, `"(" after >>`) {
+			return nil
+		}
+
+		typ, isOk := p.typeRef()
+		if !isOk {
+			return nil
+		}
+
+		if _, isOk := p.name(); !isOk {
+			return nil
+		}
+
+		if !p.expect(token.RPAREN, `")"`) {
+			return nil
+		}
+
+		fn.Ret = &typ
+	}
+
+	savedFunct, savedLoop := p.inFunc, p.loopDepth
+
+	p.inFunc, p.loopDepth = true, 0
+
+	fn.Body = p.block()
+
+	p.inFunc, p.loopDepth = savedFunct, savedLoop
+
+	if fn.Body == nil {
+		return nil
+	}
+
+	return fn
+}
+
+func (p *Parser) out() ast.Stmt {
+
+	position := p.cur.Position
+	if !p.inFunc {
+		p.fail(position, "out can only be used inside a function")
+		return nil
+	}
+	p.advance()
+	ot := &ast.Out{P: ast.P{Pos: position}}
+
+	if p.cur.Type != token.NEWLINE && p.cur.Type != token.EOF {
+		ot.Value = p.expression(LOWEST)
+		if ot.Value == nil {
+			return nil
+		}
+	}
+	return ot
+}
+
+func (p *Parser) condition() ast.Expr {
+	if !p.expect(token.LPAREN, `"(" before the condition`) {
+		return nil
+	}
+
+	e := p.expression(LOWEST)
+
+	if e == nil || !p.expect(token.RPAREN, `")" after the condition`) {
+		return nil
+	}
+
+	return e
+}
+
+func (p *Parser) ifStatement() ast.Stmt {
+	n := &ast.If{P: ast.P{Pos: p.cur.Position}}
+	p.advance()
+
+	condition := p.condition()
+	if condition == nil {
+		return nil
+	}
+
+	body := p.block()
+
+	if body == nil {
+		return nil
+	}
+
+	n.Branches = append(n.Branches, ast.Branch{Cond: condition, Body: body})
+
+	for p.cur.Type == token.ELSE {
+		p.advance()
+		if p.cur.Type == token.LPAREN {
+			cond := p.condition()
+			if cond == nil {
+				return nil
+			}
+
+			body := p.block()
+
+			if body == nil {
+				return nil
+			}
+
+			n.Branches = append(n.Branches, ast.Branch{Cond: condition, Body: body})
+
+			continue
+		}
+
+		body := p.block()
+
+		if body == nil {
+			return nil
+		}
+
+		n.Branches = append(n.Branches, ast.Branch{Body: body})
+
+		if p.cur.Type == token.ELSE {
+			p.fail(p.cur.Position, "else without () has to be the last one in the chain")
+			return nil
+		}
+		break
+	}
+	return n
+}
+
+func (p *Parser) loop() ast.Stmt {
+
+}
+func (p *Parser) name() (string, bool) {
+	if p.cur.Type != token.IDENT {
+		p.fail(p.cur.Position, "expected a name, but found %s", describe(p.cur))
+		return "", false
+	}
+
+	if token.SystemNames[p.cur.Literal] {
+		p.fail(p.cur.Position, "%s  is a built-in name/method and cannot be redefined", p.cur.Literal)
+		return "", false
+	}
+
+	n := p.cur.Literal
+	p.advance()
+	return n, true
+}
+
+func (p *Parser) isTypeStart() bool {
+	return p.cur.Type == token.TYPE || (p.cur.Type == token.NULL && p.next.Type != token.NEWLINE)
+}
+
+//implement block and expression

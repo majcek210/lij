@@ -10,6 +10,12 @@ For language examples see: notes/example.lij (more will be addeed s)
 ## DOCS
 Offical documentation is coming soon.
 
+## WORK ON IT YOUSELF
+```
+git clone https://github.com/majcek210/lij.git
+cd lij
+
+```
 ### AI USAGE
 AI was not used yet.
 ### NOTE FOR REVIEWERS
