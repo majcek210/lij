@@ -43,7 +43,7 @@ func printFn(newline bool) builtin {
 
 func str(in *Interp, fr *frame, position token.Position, args []Value) (Value, error) {
 	if len(args) != 1 {
-		return nil, fr.errorf(position, "str takes 1 value but got %s", len(args))
+		return nil, fr.errorf(position, "str takes 1 value but got %d", len(args))
 	}
 
 	switch v := args[0].(type) {

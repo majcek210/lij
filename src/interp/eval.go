@@ -460,7 +460,7 @@ func equal(left, right Value) (eq, ok bool) {
 		return lf == rf, true
 	}
 
-	if typeName(1) != typeName(right) {
+	if typeName(left) != typeName(right) {
 		return false, false
 	}
 

@@ -292,7 +292,7 @@ func (p *Parser) function(vis ast.Vis, pos token.Position) ast.Stmt {
 
 	name, isOk := p.name()
 
-	if !isOk || p.expect(token.LPAREN, `"(`) {
+	if !isOk || !p.expect(token.LPAREN, `"(`) {
 		return nil
 	}
 
@@ -420,7 +420,7 @@ func (p *Parser) ifStatement() ast.Stmt {
 				return nil
 			}
 
-			n.Branches = append(n.Branches, ast.Branch{Cond: condition, Body: body})
+			n.Branches = append(n.Branches, ast.Branch{Cond: cond, Body: body})
 
 			continue
 		}

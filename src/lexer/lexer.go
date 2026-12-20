@@ -133,9 +133,9 @@ func (l *Lexer) lexOne(char byte, position token.Position) token.Token {
 		}
 		return l.make(token.INT, l.src[start:l.position], position)
 	case char == '"':
-		// do something here
+		return l.quoted('"', token.STRING, position)
 	case char == '\'':
-		// still do something here with same method
+		return l.quoted('\'', token.CHAR, position)
 	}
 	switch char {
 	case '-':

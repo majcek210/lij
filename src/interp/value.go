@@ -67,5 +67,5 @@ type Error struct {
 }
 
 func (e *Error) Error() string {
-	return fmt.Sprint("%s:%d:%d: runtime error has occured: %s", e.File, e.Line, e.Column, e.Msg)
+	return fmt.Sprintf("%s:%d:%d: runtime error has occured: %s", e.File, e.Line, e.Column, e.Msg)
 }
