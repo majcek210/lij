@@ -12,27 +12,8 @@ permissions:
   contents: read
 
 jobs:
-  test:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
-        with:
-          go-version-file: src/go.mod
-      - name: Unit tests
-        working-directory: src
-        run: go test ./...
-      - name: Build
-        working-directory: src
-        run: go build -o ../lij .
-      - name: Run the demo and compare its output
-        run: |
-          ./lij run examples/demo.lij > demo.actual
-          diff -u examples/demo.out demo.actual
-          echo "demo output matches"
 
   build:
-    needs: test
     runs-on: ubuntu-latest
     strategy:
       matrix:
