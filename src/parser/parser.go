@@ -3,6 +3,8 @@ package parser
 import (
 	"fmt"
 
+	"strconv"
+
 	"lij/ast"
 	"lij/lexer"
 	"lij/token"
@@ -441,7 +443,234 @@ func (p *Parser) ifStatement() ast.Stmt {
 }
 
 func (p *Parser) loop() ast.Stmt {
+	n := &ast.Loop{P: ast.P{Pos: p.cur.Position}}
 
+	p.advance()
+
+	if !p.expect(token.LPAREN, `"(" after loop`) {
+		return nil
+	}
+
+	var first ast.Stmt
+
+	switch {
+	case p.isTypeStart():
+		first = p.declaration(ast.Loc)
+
+		if first == nil {
+			return nil
+		}
+	case p.cur.Type == token.IDENT && p.next.Type == token.ARROW:
+		first = p.assignment()
+		if first == nil {
+			return nil
+		}
+	default:
+		pos := p.cur.Position
+
+		n.Cond = p.expression(LOWEST)
+		if n.Cond == nil {
+			return nil
+		}
+
+		if p.cur.Type == token.COMMA {
+			p.fail(pos, "the first part of the loop(a, b, c) must be a declaration or an assignemtn")
+			return nil
+		}
+	}
+
+	if first != nil {
+		n.Init = first
+
+		if !p.expect(token.COMMA, `"," after the loop index`) {
+			return nil
+		}
+
+		n.Cond = p.expression(LOWEST)
+		if n.Cond == nil {
+			return nil
+		}
+
+		if !p.expect(token.COMMA, `"," after the loop condition`) {
+			return nil
+		}
+
+		if !(p.cur.Type == token.IDENT && p.next.Type == token.ARROW) {
+			p.fail(p.cur.Position, "the last part of loop(a, b, c) must be an assigment like i -> i + 1")
+			return nil
+		}
+
+		n.Post = p.assignment()
+		if n.Post == nil {
+			return nil
+		}
+	}
+
+	if !p.expect(token.RPAREN, `")" after the loop header`) {
+		return nil
+	}
+
+	p.loopDepth++
+	n.Body = p.block()
+	p.loopDepth--
+
+	if n.Body == nil {
+		return nil
+	}
+
+	return n
+}
+
+func (p *Parser) block() *ast.Block {
+	blck := &ast.Block{P: ast.P{Pos: p.cur.Position}}
+
+	if !p.expect(token.LBRACE, `"{"`) {
+		return nil
+	}
+
+	for {
+		p.skipNewlines()
+
+		if p.cur.Type == token.RBRACE {
+			p.advance()
+			return blck
+		}
+
+		if p.cur.Type == token.EOF {
+			p.fail(p.cur.Position, `expected "}" before the end of the file`)
+			return nil
+		}
+
+		if s := p.statement(false); s != nil {
+			blck.Stmts = append(blck.Stmts, s)
+		}
+	}
+
+}
+
+func (p *Parser) expression(prec int) ast.Expr {
+	left := p.prefix()
+
+	if left == nil {
+		return nil
+	}
+
+	for {
+		next, isOk := precedences[p.cur.Type]
+
+		if !isOk || prec >= next {
+			return left
+		}
+
+		if p.cur.Type == token.LPAREN {
+			left = p.call(left)
+		} else {
+			left = p.infix(left, next)
+		}
+
+		if left == nil {
+			return nil
+		}
+	}
+}
+
+func (p *Parser) prefix() ast.Expr {
+	t := p.cur
+	pos := ast.P{Pos: t.Position}
+
+	switch t.Type {
+	case token.IDENT:
+		p.advance()
+		return &ast.Ident{P: pos, Name: t.Literal}
+	case token.INT:
+		v, err := strconv.ParseInt(t.Literal, 10, 64)
+
+		if err != nil {
+			p.fail(t.Position, "the number %s does not fit in 64 bits", t.Literal)
+			return nil
+		}
+		p.advance()
+		return &ast.IntLit{P: pos, Value: v}
+	case token.FLOAT:
+		v, _ := strconv.ParseFloat(t.Literal, 64)
+		p.advance()
+		return &ast.FloatLit{P: pos, Value: v}
+	case token.STRING:
+		p.advance()
+		return &ast.StringLit{P: pos, Value: t.Literal}
+	case token.TRUE, token.FALSE:
+		p.advance()
+		return &ast.BoolLit{P: pos, Value: t.Type == token.TRUE}
+
+	case token.BANG, token.MINUS:
+		p.advance()
+		right := p.expression(PREFIX)
+
+		if right == nil {
+			return nil
+		}
+		return &ast.Prefix{P: pos, Op: t.Literal, Right: right}
+	case token.LPAREN:
+		p.advance()
+		e := p.expression(LOWEST)
+
+		if e == nil || !p.expect(token.RPAREN, `")`) {
+			return nil
+		}
+		return e
+	case token.ILLEGAL:
+		p.fail(t.Position, "%s", t.Literal)
+		return nil
+	}
+
+	p.fail(t.Position, "expected a value, found %s", describe(t))
+	return nil
+}
+
+func (p *Parser) infix(left ast.Expr, prec int) ast.Expr {
+	t := p.cur
+
+	p.advance()
+
+	right := p.expression(prec)
+
+	if right == nil {
+		return nil
+	}
+
+	return &ast.Infix{P: ast.P{Pos: t.Position}, Op: t.Literal, Left: left, Right: right}
+}
+
+func (p *Parser) call(callee ast.Expr) ast.Expr {
+	switch callee.(type) {
+	case *ast.Ident:
+	default:
+		p.fail(p.cur.Position, "only a function name can be called")
+		return nil
+	}
+
+	c := &ast.Call{P: ast.P{Pos: callee.Position()}, Callee: callee}
+
+	p.advance()
+
+	for p.cur.Type != token.RPAREN {
+		arg := p.expression(LOWEST)
+
+		if arg == nil {
+			return nil
+		}
+
+		c.Args = append(c.Args, arg)
+
+		if p.cur.Type == token.COMMA {
+			p.advance()
+		} else if p.cur.Type != token.RPAREN {
+			p.fail(p.cur.Position, `expected "," or ")", found %s`, describe(p.cur))
+			return nil
+		}
+	}
+	p.advance()
+	return c
 }
 func (p *Parser) name() (string, bool) {
 	if p.cur.Type != token.IDENT {
@@ -463,4 +692,4 @@ func (p *Parser) isTypeStart() bool {
 	return p.cur.Type == token.TYPE || (p.cur.Type == token.NULL && p.next.Type != token.NEWLINE)
 }
 
-//implement block and expression
+//implement expression
