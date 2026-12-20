@@ -1,3 +1,5 @@
 .idea/
 lij
 lij.exe
+*.out text eol=lf
+*.lij text eol=lf

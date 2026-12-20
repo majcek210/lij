@@ -14,12 +14,16 @@ For language examples see: notes/example.lij (more will be addeed s)
 Offical documentation is coming soon.
 
 ## EXAMPLES
-You have examples in examples/ folder you can run them with 
-
+You have examples in examples/ folder you can run them with for example:
+```
+.\lij run ..\examples\test.lij
+```
 ## WORK ON IT YOUSELF
 ```
 git clone https://github.com/majcek210/lij.git
-cd lij
+cd lij/src
+go build
+
 
 ```
 ### AI USAGE

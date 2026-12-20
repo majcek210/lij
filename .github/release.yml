@@ -1,0 +1,93 @@
+name: release
+
+# Push a tag such as v0.1.0 to build and publish a release.
+# Run it by hand from the Actions tab to only build and test (no release is made).
+on:
+  push:
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: src/go.mod
+      - name: Unit tests
+        working-directory: src
+        run: go test ./...
+      - name: Build
+        working-directory: src
+        run: go build -o ../lij .
+      - name: Run the demo and compare its output
+        run: |
+          ./lij run examples/demo.lij > demo.actual
+          diff -u examples/demo.out demo.actual
+          echo "demo output matches"
+
+  build:
+    needs: test
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        include:
+          - { goos: linux, goarch: amd64, ext: "" }
+          - { goos: linux, goarch: arm64, ext: "" }
+          - { goos: windows, goarch: amd64, ext: ".exe" }
+          - { goos: darwin, goarch: arm64, ext: "" }
+          - { goos: darwin, goarch: amd64, ext: "" }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: src/go.mod
+      - name: Build lij
+        working-directory: src
+        env:
+          GOOS: ${{ matrix.goos }}
+          GOARCH: ${{ matrix.goarch }}
+          CGO_ENABLED: "0"
+        run: go build -trimpath -ldflags "-s -w" -o ../lij${{ matrix.ext }} .
+      - name: Package
+        run: |
+          name="lij-${GITHUB_REF_NAME}-${{ matrix.goos }}-${{ matrix.goarch }}"
+          mkdir "$name"
+          cp lij${{ matrix.ext }} README.md "$name"/
+          cp -r examples "$name"/
+          cp notes/DESIGN.md "$name"/ || true
+          if [ "${{ matrix.goos }}" = "windows" ]; then
+            zip -r "$name.zip" "$name"
+          else
+            tar -czf "$name.tar.gz" "$name"
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: lij-${{ matrix.goos }}-${{ matrix.goarch }}
+          path: |
+            lij-*.zip
+            lij-*.tar.gz
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Checksums
+        working-directory: dist
+        run: sha256sum lij-* > checksums.txt
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*
+          generate_release_notes: true
