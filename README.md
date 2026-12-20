@@ -1,3 +1,6 @@
+<img src="assets/main.png" width=120 height=120>
+
+
 # lij 
 A lij programing language is a programing language with simple syntax that is easy to learn!
 I don't know what the main purpose of this language yet (:
@@ -9,6 +12,9 @@ For language examples see: notes/example.lij (more will be addeed s)
 
 ## DOCS
 Offical documentation is coming soon.
+
+## EXAMPLES
+You have examples in examples/ folder you can run them with 
 
 ## WORK ON IT YOUSELF
 ```
