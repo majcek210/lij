@@ -8,6 +8,8 @@ import (
 
 type Value any
 
+type Null struct{} // this one in the lang itself.
+
 func typeName(v Value) string {
 	switch v.(type) {
 	case int64:
@@ -22,8 +24,19 @@ func typeName(v Value) string {
 	return "nothing"
 }
 
-func conform(v Value, t ast.TypeRef) (Value, bool) {
-	return v, typeName(v) == t.Base
+func conform(value Value, typ ast.TypeRef) (Value, bool) {
+	recived := typeName(value)
+
+	switch {
+	case recived == typ.Base:
+		return value, true
+	case typ.Nullable && recived == "null":
+		return value, true
+	case typ.Base == "float" && recived == "int":
+		return float64(value.(int64)),
+			true
+	}
+	return nil, false
 }
 
 type variable struct {
