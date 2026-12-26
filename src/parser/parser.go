@@ -581,7 +581,18 @@ func (p *Parser) prefix() ast.Expr {
 	switch t.Type {
 	case token.IDENT:
 		p.advance()
+		if p.cur.Type == token.DOT {
+			p.advance()
+			if p.cur.Type != token.IDENT {
+				p.fail(p.cur.Position, "expected a name after the dot, found %s", describe(p.cur))
+				return nil
+			}
+			m := &ast.Member{P: pos, File: t.Literal, Name: p.cur.Literal}
+			p.advance()
+			return m
+		}
 		return &ast.Ident{P: pos, Name: t.Literal}
+
 	case token.INT:
 		v, err := strconv.ParseInt(t.Literal, 10, 64)
 
@@ -598,10 +609,16 @@ func (p *Parser) prefix() ast.Expr {
 	case token.STRING:
 		p.advance()
 		return &ast.StringLit{P: pos, Value: t.Literal}
+	case token.CHAR:
+		p.advance()
+		r := []rune(t.Literal)[0]
+		return &ast.CharLit{P: pos, Value: r}
 	case token.TRUE, token.FALSE:
 		p.advance()
 		return &ast.BoolLit{P: pos, Value: t.Type == token.TRUE}
-
+	case token.NULL:
+		p.advance()
+		return &ast.NullLit{P: pos}
 	case token.BANG, token.MINUS:
 		p.advance()
 		right := p.expression(PREFIX)
@@ -643,7 +660,7 @@ func (p *Parser) infix(left ast.Expr, prec int) ast.Expr {
 
 func (p *Parser) call(callee ast.Expr) ast.Expr {
 	switch callee.(type) {
-	case *ast.Ident:
+	case *ast.Ident, *ast.Member:
 	default:
 		p.fail(p.cur.Position, "only a function name can be called")
 		return nil
