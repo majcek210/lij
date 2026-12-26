@@ -74,11 +74,16 @@ func (e *Env) declare(name string, t ast.TypeRef, v Value) bool {
 // errors part
 
 type Error struct {
+	Thrown       bool
 	File         string
 	Line, Column int
 	Msg          string
 }
 
-func (e *Error) Error() string {
-	return fmt.Sprintf("%s:%d:%d: runtime error has occured: %s", e.File, e.Line, e.Column, e.Msg)
+func (err *Error) Error() string {
+	if err.Thrown {
+		return fmt.Sprintf("error: %s (%s:%d)", err.Msg, err.File, err.Line)
+	}
+
+	return fmt.Sprintf("%s:%d:%d: runtime error has occured: %s", err.File, err.Line, err.Column, err.Msg)
 }
