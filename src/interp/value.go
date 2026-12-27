@@ -20,7 +20,12 @@ func typeName(v Value) string {
 		return "string"
 	case bool:
 		return "boolean"
+	case rune:
+		return "char"
+	case Null:
+		return "null"
 	}
+
 	return "nothing"
 }
 

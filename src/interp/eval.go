@@ -352,7 +352,7 @@ func (in *Interp) call(c *ast.Call, env *Env, fr *frame) (Value, error) {
 			return nil, erro
 		}
 
-		fn, home = mod[callee], mod
+		fn, home = mod.Funcs[callee.Name], mod
 
 		if fn == nil {
 			return nil, fr.errorf(c.Pos, "%s.%s is not a function.", callee.File, callee.Name)
