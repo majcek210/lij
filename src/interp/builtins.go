@@ -16,8 +16,15 @@ func init() {
 	builtins = map[string]builtin{
 		"print":   printFn(false),
 		"println": printFn(true),
-		"str":     str,
+		"warn":    warn,
+		"error":   throw,
+
+		"str": str,
 	}
+}
+
+func oneString(name string, frame *frame, position token.Position, args []Value) (string, error) {
+	return
 }
 
 func printFn(newline bool) builtin {
@@ -62,4 +69,25 @@ func str(in *Interp, fr *frame, position token.Position, args []Value) (Value, e
 		return v, nil
 	}
 	return nil, fr.errorf(position, "str cannot convert %s", typeName(args[0]))
+}
+
+func warn(in *Interp, fr *frame, pos token.Position, args []Value) (Value, error) {
+	str, erro := oneString("warn", fr, pos, args)
+
+	if erro != nil {
+		return nil, erro
+	}
+
+	fmt.Fprintf(in.Stderr, "warn: %s (%s:%d)\n", str, fr.mod.Path, pos.Line)
+	return nil, nil
+}
+
+func throw(in *Interp, frame *frame, pos token.Position, args []Value) (Value, error) {
+	str, erro := oneString("error", frame, pos, args)
+
+	if erro != nil {
+		return nil, erro
+	}
+
+	return nil, &Error{Thrown: true, File: frame.mod.Path, Line: pos.Line, Column: pos.Column, Msg: str}
 }
