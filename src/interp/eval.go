@@ -228,10 +228,16 @@ func (in *Interp) eval(e ast.Expr, env *Env, fr *frame) (Value, error) {
 		return e.Value, nil
 	case *ast.StringLit:
 		return e.Value, nil
+	case *ast.CharLit:
+		return e.Value, nil
 	case *ast.BoolLit:
 		return e.Value, nil
+	case *ast.NullLit:
+		return Null{}, nil
 	case *ast.Ident:
 		return in.ident(e, env, fr)
+	case *ast.Member:
+		return in.member(e, fr)
 	case *ast.Prefix:
 		return in.prefix(e, env, fr)
 	case *ast.Infix:
@@ -255,7 +261,60 @@ func (in *Interp) ident(e *ast.Ident, env *Env, fr *frame) (Value, error) {
 		return nil, fr.errorf(e.Pos, "%s is a function, call it with ()", e.Name)
 	}
 
+	if line, ok := fr.mod.Top[e.Name]; ok {
+		return nil, fr.errorf(e.Pos, "%s us used before its declaration on line %d has to run", e.Name, line)
+	}
+
+	if _, isOkayCauseImNot := fr.mod.Brought[e.Name]; isOkayCauseImNot {
+		return nil, fr.errorf(e.Pos, "%s is a file, use the %s instead", e.Name)
+	}
+
 	return nil, fr.errorf(e.Pos, "%s was never declared", e.Name)
+}
+
+// the find funct here that will find the files that name said it points to
+func (in *Interp) other(name string, pos token.Position, fr *frame) (*Module, error) {
+	modu, isOk := fr.mod.Brought[name]
+	if !isOk {
+		return nil, fr.errorf(pos, "there is no file that is called %s, add bring \"...%s\" at the top", name, name)
+	}
+
+	if !fr.mod.ready[name] {
+		return nil, fr.errorf(pos, "%s was used before its bring line has to run.", name)
+	}
+
+	return modu, nil
+}
+
+// we sheck if it exis in m and is put pub.
+func (in *Interp) pubName(m *Module, file, name string, pos token.Position, fr *frame) error {
+	if _, exists := m.Top[name]; !exists {
+		return fr.errorf(pos, "%s has no %s", file, name)
+	}
+
+	if !m.Pub[name] {
+		return fr.errorf(pos, "%s.%s is loc, only pub(public) names can be used from another file", name, file)
+	}
+
+	return nil
+}
+
+func (in *Interp) member(e *ast.Member, fr *frame) (Value, error) {
+	mod, erro := in.other(e.File, e.Pos, fr)
+
+	if erro != nil {
+		return nil, erro
+	}
+
+	if erro := in.pubName(mod, e.File, e.Name, e.Pos, fr); erro != nil {
+		return nil, erro
+	}
+
+	if val, isOk := mod.Env.vars[e.Name]; isOk {
+		return val.val, nil
+	}
+
+	return nil, fr.errorf(e.Pos, "%s.%s is a function, call it with ()", e.File, e.Name)
 }
 
 func (in *Interp) call(c *ast.Call, env *Env, fr *frame) (Value, error) {
@@ -269,15 +328,34 @@ func (in *Interp) call(c *ast.Call, env *Env, fr *frame) (Value, error) {
 	}
 
 	var fn *ast.Func
+	var home *Module //the file func belong to
+
 	switch callee := c.Callee.(type) {
 
 	case *ast.Ident:
 		if b, ok := builtins[callee.Name]; ok {
 			return b(in, fr, c.Pos, args)
 		}
-		fn = fr.mod.Funcs[callee.Name]
+		fn, home = fr.mod.Funcs[callee.Name], fr.mod
+
 		if fn == nil {
 			return nil, fr.errorf(c.Pos, "there is no function called %s", callee.Name)
+		}
+	case *ast.Member:
+		mod, erro := in.other(callee.File, c.Pos, fr)
+
+		if erro != nil {
+			return nil, erro
+		}
+
+		if erro := in.pubName(mod, callee.File, callee.Name, c.Pos, fr); erro != nil {
+			return nil, erro
+		}
+
+		fn, home = mod[callee], mod
+
+		if fn == nil {
+			return nil, fr.errorf(c.Pos, "%s.%s is not a function.", callee.File, callee.Name)
 		}
 	}
 
@@ -285,7 +363,7 @@ func (in *Interp) call(c *ast.Call, env *Env, fr *frame) (Value, error) {
 		return nil, fr.errorf(c.Pos, "%s takes %d arguments, but got %d", fn.Name, len(fn.Params), len(args))
 	}
 
-	scope := newEnv(fr.mod.Env)
+	scope := newEnv(home.Env)
 	for i, p := range fn.Params {
 
 		v, ok := conform(args[i], p.Type)
@@ -298,7 +376,17 @@ func (in *Interp) call(c *ast.Call, env *Env, fr *frame) (Value, error) {
 		}
 	}
 
-	inner := &frame{mod: fr.mod, fn: fn}
+	in.depth++
+	defer func() {
+		in.depth--
+	}()
+
+	if in.depth > maxNested {
+		return nil, fr.errorf(c.Pos, "too many nested calls (is %s calling itself forever?)", fn.Name)
+	}
+
+	inner := &frame{mod: home, fn: fn}
+
 	f, err := in.execStmts(fn.Body.Stmts, scope, inner)
 	if err != nil {
 		return nil, err
@@ -454,6 +542,14 @@ func convertToFloat(val Value) (float64, bool) {
 }
 
 func equal(left, right Value) (eq, ok bool) {
+
+	_, ln := left.(Null)
+	_, rn := right.(Null)
+
+	if ln || rn {
+		return ln || rn, true
+	}
+
 	lf, lok := convertToFloat(left)
 	rf, rok := convertToFloat(right)
 
