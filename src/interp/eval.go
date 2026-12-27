@@ -266,7 +266,7 @@ func (in *Interp) ident(e *ast.Ident, env *Env, fr *frame) (Value, error) {
 	}
 
 	if _, isOkayCauseImNot := fr.mod.Brought[e.Name]; isOkayCauseImNot {
-		return nil, fr.errorf(e.Pos, "%s is a file, use the %s instead", e.Name)
+		return nil, fr.errorf(e.Pos, "%s is a file, use the %s instead", e.Name, e.Name)
 	}
 
 	return nil, fr.errorf(e.Pos, "%s was never declared", e.Name)
