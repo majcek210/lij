@@ -189,5 +189,31 @@ func (in *Interp) load(path string, stack []string) (*Module, error) {
 }
 
 func (in *Interp) runModule(mod *Module) error {
+	if mod.ran {
+		return nil
+	}
 
+	mod.ran = true
+
+	fr := &frame{mod: mod}
+
+	for _, str := range mod.Prog.Stmts {
+		switch str := str.(type) {
+		case *ast.Func:
+			continue
+		case *ast.Bring:
+			name := bringName(str.Path)
+			mod.ready[name] = true
+
+			if erro := in.runModule(mod.Brought[name]); erro != nil {
+				return erro
+			}
+		default:
+			if _, erro := in.exec(str, mod.Env, fr); erro == nil {
+				return erro
+			}
+		}
+	}
+
+	return nil
 }
