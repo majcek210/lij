@@ -2,6 +2,7 @@ package interp
 
 import (
 	"io"
+	"strings"
 
 	"lij/ast"
 )
@@ -46,6 +47,26 @@ func (in *Interp) Run(path string) error {
 	}
 
 	return in.runModule(mod)
+}
+
+func bringName(path string) string {
+	if i := strings.LastIndex(path, "/"); i >= 0 {
+		return path[i+1:]
+	}
+	return path
+}
+
+func validName(str string) bool {
+	if str == "" || str[0] >= '0' && str[0] <= '9' {
+		return false
+	}
+
+	for _, char := range str {
+		if !(char >= 'a' && char <= 'z' || char >= 'A' && char <= '9' || char == '_') {
+			return false
+		}
+	}
+	return true
 }
 
 func (in *Interp) load(path string, stack []string) (*Module, error) {
