@@ -7,6 +7,9 @@ import (
 	"lij/token"
 )
 
+// constants
+const maxNested = 5000
+
 // state of 1 running function
 type frame struct {
 	mod    *Module
@@ -108,6 +111,9 @@ func (in *Interp) assign(s *ast.Assign, env *Env, fr *frame) error {
 	target := env.lookup(s.Name)
 
 	if target == nil {
+		if line, later := fr.mod.Top[s.Name]; later {
+			return fr.errorf(s.Pos, "%s is declared on line %d, but it has not run yet", s.Name, line)
+		}
 		return fr.errorf(s.Pos, "cannot assign to %s, it was never declared", s.Name)
 	}
 
