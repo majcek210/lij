@@ -1,13 +1,9 @@
 package interp
 
 import (
-	"errors"
-	"fmt"
 	"io"
-	"os"
 
 	"lij/ast"
-	"lij/parser"
 )
 
 type Module struct {
@@ -43,42 +39,19 @@ func New(stdout, stderr io.Writer) *Interp {
 // check
 
 func (in *Interp) Run(path string) error {
-	src, err := os.ReadFile(path)
+	mod, erro := in.load(path, nil)
 
-	if err != nil {
-		return fmt.Errorf("cannot read %s", path)
+	if erro != nil {
+		return erro
 	}
 
-	p := parser.New(path, string(src))
+	return in.runModule(mod)
+}
 
-	parsed := p.ParseProgram()
+func (in *Interp) load(path string, stack []string) (*Module, error) {
+	return
+}
 
-	if errs := p.Errors(); len(errs) > 0 {
-		list := make([]error, len(errs))
-
-		for i, e := range errs {
-			list[i] = e
-		}
-		return errors.Join(list...)
-	}
-
-	m := &Module{Path: path, Prog: parsed, Env: newEnv(nil), Funcs: map[string]*ast.Func{}}
-	for _, s := range parsed.Stmts { // hoisting: every function is known before any line runs
-		if f, ok := s.(*ast.Func); ok {
-			m.Funcs[f.Name] = f
-		}
-	}
-	fr := &frame{mod: m}
-	for _, s := range parsed.Stmts {
-		switch s.(type) {
-		case *ast.Func:
-			continue // already known, see hoisting above
-		case *ast.Bring:
-			return fr.errorf(s.Position(), "bring is not supported yet")
-		}
-		if _, err := in.exec(s, m.Env, fr); err != nil {
-			return err
-		}
-	}
-	return nil
+func (in *Interp) runModule(mod *Module) error {
+	return
 }
