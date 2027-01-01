@@ -24,7 +24,17 @@ func init() {
 }
 
 func oneString(name string, frame *frame, position token.Position, args []Value) (string, error) {
-	return
+	if len(args) != 1 {
+		return "", frame.errorf(position, "%s takes 1 value, but got %d", name, len(args))
+	}
+
+	str, isOk := args[0].(string)
+
+	if !isOk {
+		return "", frame.errorf(position, "%s takes a string, but this is a %s (use str() to convert it)", name, typeName(args[0]))
+	}
+
+	return str, nil
 }
 
 func printFn(newline bool) builtin {
@@ -33,17 +43,16 @@ func printFn(newline bool) builtin {
 		name = "println"
 	}
 	return func(in *Interp, fr *frame, position token.Position, args []Value) (Value, error) {
-		if len(args) != 1 {
-			return nil, fr.errorf(position, "%s takes 1 value, but got %d", name, len(args))
+		str, erro := oneString(name, fr, position, args)
+
+		if erro != nil {
+			return nil, erro
 		}
-		s, ok := args[0].(string)
-		if !ok {
-			return nil, fr.errorf(position, "%s takes a string, but this is a %s (use str() to convert it)", name, typeName(args[0]))
-		}
+
 		if newline {
-			s += "\n"
+			str += "\n"
 		}
-		fmt.Fprint(in.Stdout, s)
+		fmt.Fprint(in.Stdout, str)
 		return nil, nil
 	}
 }
@@ -65,8 +74,12 @@ func str(in *Interp, fr *frame, position token.Position, args []Value) (Value, e
 		return stri, nil
 	case bool:
 		return strconv.FormatBool(v), nil
+	case rune:
+		return string(v), nil
 	case string:
 		return v, nil
+	case Null:
+		return "null", nil
 	}
 	return nil, fr.errorf(position, "str cannot convert %s", typeName(args[0]))
 }
