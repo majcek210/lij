@@ -36,6 +36,6 @@ go build
 
 ```
 ### AI USAGE
-AI helped me plan the project and review/fix my code. The language design and the code are written by me.
+AI was used.
 ### NOTE FOR REVIEWERS
 Comments are for my better understanding and NOT signs of AI use.
